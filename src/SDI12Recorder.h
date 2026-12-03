@@ -533,6 +533,41 @@ class SDI12Recorder {
   void printPhase(Stream& printStream) const;
 
   /**
+   * @brief Retrieve the last command sent to the sensor.
+   *
+   * @return The last command as a String object.
+   */
+  String getLastCommand() const;
+
+  /**
+   * @brief Print the last command sent to the sensor.
+   *
+   * Prints the last command (stored in _typedCommand) to the specified stream.  No
+   * header or trailing newline is printed.
+   *
+   * @param printStream Stream that will receive the text.
+   */
+  void printLastCommand(Stream& printStream);
+
+  /**
+   * @brief Retrieve the in-process operation.
+   *
+   * @return The in-process operation.
+   */
+  Operation getOperation() const {
+    return _operation;
+  }
+
+  /**
+   * @brief Print a human-readable description of the current recorder operation.
+   *
+   * No trailing newline is printed.
+   *
+   * @param printStream Stream that will receive the text.
+   */
+  void printOperation(Stream& printStream);
+
+  /**
    * @brief Print parsed sensor identification fields with descriptive labels.
    *
    * A trailing newline is printed after the sensor-information field.

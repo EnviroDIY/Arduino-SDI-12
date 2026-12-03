@@ -328,6 +328,7 @@ void SDI12Recorder::startRawCommand(char address, const String& command) {
   _operation             = OPERATION_RAW_COMMAND;
   _address               = address;
   _rawCommand            = command;
+  _typedCommand[0]       = '\0';
   _typedCommandLength    = 0U;
   _txnTimeoutMs          = SDI12Timing::kRecorderDefaultTransactionTimeoutMillis;
   _responseTimeoutMicros = SDI12Timing::kRecorderRawResponseTimeoutMicros;
@@ -479,6 +480,39 @@ void SDI12Recorder::printPhase(Stream& printStream) const {
   }
 }
 
+String SDI12Recorder::getLastCommand() const {
+  if (_typedCommandLength > 0) { return String(_typedCommand); }
+  // For raw commands, the recorder always prefixes with the address and appends the '!'
+  // terminator.
+  return String(_address) + _rawCommand + "!";
+}
+
+void SDI12Recorder::printLastCommand(Stream& printStream) {
+  printStream.print(getLastCommand());
+}
+
+void SDI12Recorder::printOperation(Stream& printStream) {
+  switch (_operation) {
+    case OPERATION_NONE: printStream.print(F("No operation in progress")); break;
+    case OPERATION_ADDRESS_QUERY: printStream.print(F("address query")); break;
+    case OPERATION_ACKNOWLEDGEMENT:
+      printStream.print(F("sensor acknowledgement"));
+      break;
+    case OPERATION_IDENTIFICATION: printStream.print(F("sensor identification")); break;
+    case OPERATION_CHANGE_ADDRESS: printStream.print(F("address change")); break;
+    case OPERATION_MEASUREMENT: printStream.print(F("measurement")); break;
+    case OPERATION_CONCURRENT_MEASUREMENT:
+      printStream.print(F("concurrent measurement"));
+      break;
+    case OPERATION_DATA: printStream.print(F("data retrieval")); break;
+    case OPERATION_CONTINUOUS_DATA:
+      printStream.print(F("continuous data retrieval"));
+      break;
+    case OPERATION_RAW_COMMAND: printStream.print(F("raw command")); break;
+    default: printStream.print(F("Unknown operation")); break;
+  }
+}
+
 void SDI12Recorder::printSensorInfo(const Identification& identification,
                                     Stream&               printStream) {
   printStream.print(F("Address: "));
@@ -550,6 +584,7 @@ void SDI12Recorder::_beginTypedOperation(Operation operation, char address,
   _address                           = address;
   _typedCommandLength                = commandLength;
   _typedCommand[_typedCommandLength] = '\0';
+  _rawCommand                        = "";
   _txnTimeoutMs          = SDI12Timing::kRecorderSimpleTransactionTimeoutMillis;
   _responseTimeoutMicros = SDI12Timing::kNormalResponseMaxMicros;
   _beginOperation();
