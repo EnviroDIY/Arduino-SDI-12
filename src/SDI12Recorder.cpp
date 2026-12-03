@@ -769,14 +769,9 @@ bool SDI12Recorder::_isPrintableAscii(char value) {
 }
 
 SDI12Recorder::RecorderResult SDI12Recorder::_validateResponse() {
-  if (_operation == OPERATION_RAW_COMMAND) {
-    if (_responseLength < 1U || _response[0] != _address) {
-      return RESULT_WRONG_ADDRESS;
-    }
-    return RESULT_SUCCESS;
-  }
-
   if (_operation == OPERATION_ADDRESS_QUERY) {
+    // for address queries, validate the response length and terminator
+    // the response should be 1 address character + CR/LF, total 3 characters
     if (_responseLength != 3U || !_hasResponseTerminator() ||
         !SDI12Address::isValid(_response[0])) {
       return RESULT_MALFORMED_RESPONSE;
@@ -785,18 +780,29 @@ SDI12Recorder::RecorderResult SDI12Recorder::_validateResponse() {
     return RESULT_SUCCESS;
   }
 
+  // check what address we expected
   char expectedAddress = _address;
+  // address changes return the new address, not the old one
   if (_operation == OPERATION_CHANGE_ADDRESS) { expectedAddress = _typedCommand[2]; }
 
+  // validate the address
   const RecorderResult addressResult = _validateExpectedAddress(expectedAddress);
+  // if address validation failed, return that result immediately
   if (addressResult != RESULT_SUCCESS) { return addressResult; }
 
+  if (_operation == OPERATION_RAW_COMMAND) {
+    // for raw commands, only validate the address
+    return addressResult;
+  }
+
   if (_operation == OPERATION_DATA || _operation == OPERATION_CONTINUOUS_DATA) {
+    // call the data response validator for data operations
     return _validateDataResponse();
   }
 
   if (_operation == OPERATION_ACKNOWLEDGEMENT ||
       _operation == OPERATION_CHANGE_ADDRESS) {
+    // validate the response length and terminator
     if (_responseLength != 3U || !_hasResponseTerminator()) {
       return RESULT_MALFORMED_RESPONSE;
     }
@@ -805,6 +811,9 @@ SDI12Recorder::RecorderResult SDI12Recorder::_validateResponse() {
   }
 
   if (_operation == OPERATION_IDENTIFICATION) {
+    // validate the response length and terminator and check that all characters are
+    // printable ASCII
+
     // address + 2 version + 8 vendor + 6 model + 3 sensor version + 0-13 info + CR/LF
     if (_responseLength < 22U || _responseLength > 35U || !_hasResponseTerminator() ||
         _response[1] < '0' || _response[1] > '9' || _response[2] < '0' ||
@@ -815,6 +824,7 @@ SDI12Recorder::RecorderResult SDI12Recorder::_validateResponse() {
       if (!_isPrintableAscii(_response[i])) { return RESULT_MALFORMED_RESPONSE; }
     }
 
+    // parse the identification response into the structured format
     Identification parsed = {};
     parsed.address        = expectedAddress;
     memcpy(parsed.sdi12Version, _response + 1, 2U);
@@ -829,18 +839,21 @@ SDI12Recorder::RecorderResult SDI12Recorder::_validateResponse() {
 
   if (_operation == OPERATION_MEASUREMENT ||
       _operation == OPERATION_CONCURRENT_MEASUREMENT) {
+    // for measurement request responses, validate the response length and terminator
     const uint8_t valueCountDigits =
       _operation == OPERATION_CONCURRENT_MEASUREMENT ? 2U : 1U;
     // address + three decimal time digits + one or two value-count digits + CR/LF
     if (_responseLength != 6U + valueCountDigits || !_hasResponseTerminator()) {
       return RESULT_MALFORMED_RESPONSE;
     }
+    // check that the time and value count digits are all numeric
     for (uint8_t i = 1U; i < 4U + valueCountDigits; ++i) {
       if (_response[i] < '0' || _response[i] > '9') {
         return RESULT_MALFORMED_RESPONSE;
       }
     }
 
+    // parse the time and expected value count from the response
     _measurementSeconds = static_cast<uint16_t>(_response[1] - '0') * 100U +
       static_cast<uint16_t>(_response[2] - '0') * 10U +
       static_cast<uint16_t>(_response[3] - '0');
@@ -852,26 +865,37 @@ SDI12Recorder::RecorderResult SDI12Recorder::_validateResponse() {
     return RESULT_SUCCESS;
   }
 
+  // if the response doesn't match any known operation, it is malformed
   return RESULT_MALFORMED_RESPONSE;
 }
 
 SDI12Recorder::RecorderResult SDI12Recorder::_validateDataResponse() {
+  // data responses end with a CR/LF terminator
   if (!_hasResponseTerminator()) { return RESULT_MALFORMED_RESPONSE; }
 
+  // the full _responseLength includes the "\r\n" terminator
   uint8_t dataEnd = _responseLength - 2U;
+
   if (_dataCRCExpected) {
     if (_responseLength < 6U) { return RESULT_MALFORMED_RESPONSE; }
+    // if there's a CRC expected, the data length has the 3 character CRC and the "\r\n"
     dataEnd = _responseLength - 5U;
 
-    const char savedCharacter    = _response[dataEnd];
-    _response[dataEnd]           = '\0';
+    // temporarily null-terminate the response at the data end to calculate CRC
+    // correctly
+    const char savedCharacter = _response[dataEnd];
+    _response[dataEnd]        = '\0';
+    // calculate the CRC for the address and data portion of the response
     const uint16_t calculatedCRC = _sdi12.calculateCRC(_response);
-    _response[dataEnd]           = savedCharacter;
+    // restore the last character that was temporarily replaced with null
+    _response[dataEnd] = savedCharacter;
 
+    // convert the calculated CRC into the three ASCII characters used in the response
     const char calculatedCRC0 = static_cast<char>(0x40U | (calculatedCRC >> 12U));
     const char calculatedCRC1 =
       static_cast<char>(0x40U | ((calculatedCRC >> 6U) & 0x3FU));
     const char calculatedCRC2 = static_cast<char>(0x40U | (calculatedCRC & 0x3FU));
+    // validate the CRC against the calculated value
     if (_response[dataEnd] != calculatedCRC0 ||
         _response[dataEnd + 1U] != calculatedCRC1 ||
         _response[dataEnd + 2U] != calculatedCRC2) {
@@ -879,17 +903,24 @@ SDI12Recorder::RecorderResult SDI12Recorder::_validateDataResponse() {
     }
   }
 
+  // if the data portion of the response is too short, it is malformed - there must be
+  // at least one character for the data portion
   if (dataEnd < 1U) { return RESULT_MALFORMED_RESPONSE; }
+  // a single character response (only the address) is valid for continuous data
+  // requests from a sensor that doesn't support it or when no data values are expected
   if (dataEnd == 1U) {
     if (_operation == OPERATION_CONTINUOUS_DATA) { return RESULT_SUCCESS; }
     if (_operation != OPERATION_DATA || _expectedValueCount != 0U) {
       return RESULT_MEASUREMENT_ABORTED;
     }
   } else {
+    // do a preliminary parse to count the number of data values in this block
     uint8_t blockValueCount = 0U;
     if (!_parseDataValues(1U, dataEnd, nullptr, blockValueCount)) {
       return RESULT_MALFORMED_RESPONSE;
     }
+    // check if the number of data values in this block exceeds the buffer capacity or
+    // expected count
     if (_operation == OPERATION_CONTINUOUS_DATA) {
       if (blockValueCount > _dataCapacity) { return RESULT_DATA_BUFFER_TOO_SMALL; }
     } else if (static_cast<uint16_t>(_dataValueCount) + blockValueCount >
@@ -897,6 +928,7 @@ SDI12Recorder::RecorderResult SDI12Recorder::_validateDataResponse() {
       return RESULT_MALFORMED_RESPONSE;
     }
 
+    // parse and store the actual data values from this block
     uint8_t writtenCount = 0U;
     if (!_parseDataValues(1U, dataEnd, _dataValues + _dataValueCount, writtenCount) ||
         writtenCount != blockValueCount) {
@@ -905,6 +937,7 @@ SDI12Recorder::RecorderResult SDI12Recorder::_validateDataResponse() {
     _dataValueCount += writtenCount;
   }
 
+  // clean the CRC from the response if it was expected
   if (_dataCRCExpected) {
     _response[dataEnd]         = '\r';
     _response[dataEnd + 1U]    = '\n';
@@ -963,11 +996,13 @@ bool SDI12Recorder::_parseDataValues(uint8_t begin, uint8_t end, float* destinat
 }
 
 void SDI12Recorder::_stripResponseEnvelope() {
+  // cut of the CR/LF terminator if present
   if (_hasResponseTerminator()) {
     _responseLength -= 2U;
     _response[_responseLength] = '\0';
   }
 
+  // shift all characters back by one to remove the leading address character
   if (_responseLength > 0U) {
     --_responseLength;
     memmove(_response, _response + 1, _responseLength);
