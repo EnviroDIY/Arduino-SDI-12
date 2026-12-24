@@ -9,6 +9,7 @@
  */
 
 
+#include <limits.h>
 #include "SDI12.h"          // Header file for this library
 #include "SDI12Protocol.h"  // Shared SDI-12 protocol timing limits
 
@@ -158,27 +159,30 @@ int SDI12::peekNextDigit(LookaheadMode, bool detectDecimal) {
 }
 
 long SDI12::parseInt(LookaheadMode, char) {
-  bool     isNegative = false;
-  uint16_t value      = 0;
-  int      c;
+  int c = peekNextDigit(SKIP_NONE, false);
+  if (c < 0) return TIMEOUT;
 
-  c = peekNextDigit(SKIP_NONE, false);
-  if (c < 0)
-    return TIMEOUT;  // TIMEOUT value returned if peek gives a -1 (indicating timeout)
+  const bool          isNegative = c == '-';
+  const unsigned long limit      = isNegative ? LONG_MAX + 1UL : LONG_MAX;
+  unsigned long       value      = 0;
+  bool                overflow   = false;
 
   do {
-    if (c == '+') {  // ignore an initial '+'
-    } else if (c == '-') {
-      isNegative = true;
-    } else if (c >= '0' && c <= '9') {  // is c a digit?
-      value = value * 10 + c - '0';
+    if (c >= '0' && c <= '9' && !overflow) {
+      const unsigned long digit = c - '0';
+      if (value > (limit - digit) / 10UL) {
+        overflow = true;  // Consume the remaining digits, leaving the next sign.
+      } else {
+        value = value * 10UL + digit;
+      }
     }
-    read();  // consume the character we got with peek
+    read();
     c = timedPeek();
-  } while ((c >= '0' && c <= '9'));
+  } while (c >= '0' && c <= '9');
 
-  if (isNegative) value = -value;
-  return value;
+  if (overflow) return TIMEOUT;
+  if (isNegative && value == limit) return LONG_MIN;
+  return isNegative ? -static_cast<long>(value) : static_cast<long>(value);
 }
 
 // the same as parseInt but returns a floating point value
