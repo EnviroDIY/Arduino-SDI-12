@@ -55,6 +55,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Fixed
 
+- Fixed `SDI12::parseInt()` returning incorrect values for negative integers and values above 65535. Inputs outside the range of `long` now return the configured timeout value.
+
 ***
 
 ## [3.2.0]

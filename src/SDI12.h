@@ -661,8 +661,9 @@ pin */
    * accept a + or - only as the first character, and we should not ignore any other
    * characters.
    *
-   * @return The next valid integer in the stream or -9999 if there is a timeout or the
-   * next character is not part of an integer.
+   * @return The next integer or the configured timeout value (default -9999) on
+   * timeout, an invalid first character, or a value outside the range of `long`.
+   * An overflowing integer is consumed up to the next non-digit.
    *
    * @warning Any input LookaheadMode or ignore character will be ignored by this
    * function!
